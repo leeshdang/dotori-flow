@@ -6,23 +6,12 @@
  * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
  */
 
 // 보안 및 무결성 검증 유틸리티
 
 const ADMIN_STORAGE_KEY = 'dotori_flow_admin_auth_v1';
-const DEFAULT_ADMIN_PASS = 'admin1234';
 
-/**
- * 텍스트 입력값 정제 (Sanitization)
- * 불필요한 앞뒤 공백 제거 및 잠재적 악성 문자열 제어
- */
 export function sanitizeInput(value) {
   if (typeof value === 'string') {
     return value.trim();
@@ -30,37 +19,90 @@ export function sanitizeInput(value) {
   return value;
 }
 
-/**
- * 관리자 비밀번호 조회 및 초기화
- */
-export function getAdminPassword() {
+export async function loginAdminWithPassword(password) {
   try {
-    const saved = localStorage.getItem(ADMIN_STORAGE_KEY);
-    return saved || DEFAULT_ADMIN_PASS;
-  } catch (e) {
-    return DEFAULT_ADMIN_PASS;
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'login-password', password }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json();
+      if (res.ok && data?.ok) {
+        return { success: true, user: data.user, isAdmin: true };
+      }
+      return { success: false, message: data?.error || '비밀번호가 올바르지 않습니다.' };
+    }
+  } catch {
+    // Only allow local fallback during offline Vite dev without serverless API
   }
+
+  if (import.meta.env?.DEV) {
+    const saved = localStorage.getItem(ADMIN_STORAGE_KEY) || 'admin1234';
+    if (password === saved) {
+      return {
+        success: true,
+        isAdmin: true,
+        user: {
+          id: 'admin_master',
+          name: '관리자 (Admin)',
+          email: 'admin@dotori-flow',
+          role: 'Master Admin',
+          authProvider: 'password',
+          isAdmin: true,
+        },
+      };
+    }
+  }
+
+  return { success: false, message: '비밀번호가 올바르지 않거나 서버 인증에 실패했습니다.' };
 }
 
-/**
- * 관리자 비밀번호 변경
- */
-export function updateAdminPassword(newPassword) {
+export async function verifyGoogleCredentialWithServer(credential) {
+  const res = await fetch('/api/auth', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'google-oauth', credential }),
+  });
+  const data = await res.json();
+  if (!res.ok || !data?.ok) {
+    throw new Error(data?.error || 'Google 인증 검증에 실패했습니다.');
+  }
+  return data;
+}
+
+export async function updateAdminPassword(newPassword) {
   if (!newPassword || newPassword.length < 4) {
     return { success: false, message: '비밀번호는 최소 4자리 이상이어야 합니다.' };
   }
+
   try {
-    localStorage.setItem(ADMIN_STORAGE_KEY, newPassword);
-    return { success: true, message: '관리자 비밀번호가 안전하게 변경되었습니다.' };
-  } catch (e) {
-    return { success: false, message: '비밀번호 저장 중 오류가 발생했습니다.' };
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'change-password', newPassword }),
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (contentType.includes('application/json')) {
+      const data = await res.json();
+      if (res.ok && data?.ok) {
+        return { success: true, message: data.message || '관리자 비밀번호가 안전하게 변경되었습니다.' };
+      }
+      return { success: false, message: data?.error || '비밀번호 변경에 실패했습니다.' };
+    }
+  } catch {
+    // Fall through only in offline dev
   }
+
+  if (import.meta.env?.DEV) {
+    localStorage.setItem(ADMIN_STORAGE_KEY, newPassword);
+    return { success: true, message: '관리자 비밀번호가 로컬에 저장되었습니다.' };
+  }
+
+  return { success: false, message: '서버 연결 오류로 비밀번호를 변경할 수 없습니다.' };
 }
 
-/**
- * 데이터 저장 레이어 전 단계의 엄격한 티켓 무결성 검증 (Strict Data Integrity Check)
- * 프론트엔드 UI를 우회하여 주입되는 불법/누락 데이터를 원천 차단
- */
 export function validateTicketIntegrity(payload, fields) {
   if (!payload || typeof payload !== 'object') {
     return {
@@ -90,7 +132,6 @@ export function validateTicketIntegrity(payload, fields) {
     };
   }
 
-  // 필드 타입별 유효성 검사
   for (const field of activeFields) {
     const val = payload[field.id];
     if (val !== undefined && val !== null && val !== '') {
@@ -104,7 +145,6 @@ export function validateTicketIntegrity(payload, fields) {
         }
       }
       if (field.type === 'date') {
-        // 날짜 형식 기본 검증
         if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) {
           return {
             isValid: false,

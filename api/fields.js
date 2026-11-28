@@ -16,6 +16,7 @@
 
 import { INITIAL_FIELDS } from '../src/constants/initialData.js';
 import { getRedisConfig, redisCommand, readJsonBody } from './_lib/redis.js';
+import { verifyAdminRequest } from './_lib/auth.js';
 
 const FIELDS_KEY = 'dotori_flow:fields';
 
@@ -45,6 +46,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'PUT') {
+      const session = verifyAdminRequest(req);
+      if (!session) {
+        return res.status(401).json({ error: '관리자 인증이 필요합니다.' });
+      }
       const body = await readJsonBody(req);
       if (!Array.isArray(body.fields)) {
         return res.status(400).json({ error: 'Invalid fields payload' });

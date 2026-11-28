@@ -21,6 +21,7 @@ import {
   formatActorLabel,
 } from '../src/utils/issuePermissions.js';
 import { getRedisConfig, redisCommand, readJsonBody } from './_lib/redis.js';
+import { verifyAdminRequest } from './_lib/auth.js';
 import { loadFields } from './fields.js';
 
 const ISSUES_HASH_KEY = 'dotori_flow:issues_map';
@@ -174,6 +175,10 @@ export default async function handler(req, res) {
     }
 
     if (req.method === 'DELETE') {
+      const session = verifyAdminRequest(req);
+      if (!session) {
+        return res.status(401).json({ error: '이슈 삭제는 관리자 인증이 필요합니다.' });
+      }
       const body = await readJsonBody(req);
       const id = body.id || req.query?.id;
       if (!id) {

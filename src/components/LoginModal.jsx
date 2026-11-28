@@ -6,30 +6,25 @@
  * You may obtain a copy of the License at
  *
  *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
  */
 
 import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Lock, 
-  KeyRound, 
-  AlertCircle, 
-  ShieldCheck, 
+import {
+  X,
+  Lock,
+  KeyRound,
+  AlertCircle,
+  ShieldCheck,
   ArrowRight,
   Shield
 } from 'lucide-react';
-import { getAdminPassword } from '../utils/security';
-import { 
-  PRESET_GOOGLE_ACCOUNTS, 
-  saveStoredGoogleUser, 
-  decodeJwtResponse, 
-  checkIsAdminEmail 
+import {
+  loginAdminWithPassword,
+  verifyGoogleCredentialWithServer
+} from '../utils/security';
+import {
+  PRESET_GOOGLE_ACCOUNTS,
+  saveStoredGoogleUser
 } from '../utils/googleAuth';
 import { useBackdropClose } from '../utils/useBackdropClose';
 
@@ -48,49 +43,48 @@ export function GoogleIcon({ size = 20 }) {
 export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const backdropProps = useBackdropClose(onClose);
   const [activeTab, setActiveTab] = useState('google'); // 'google' | 'password'
-  
-  // Custom Google sign in inputs
+
+  // Non-privileged reporter profile inputs
   const [customName, setCustomName] = useState('');
   const [customEmail, setCustomEmail] = useState('');
   const [showCustomInput, setShowCustomInput] = useState(false);
   const [googleError, setGoogleError] = useState('');
 
-  // Password sign in state
+  // Admin password sign in state
   const [password, setPassword] = useState('');
   const [passError, setPassError] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Initialize Google Identity Services (GIS) if available
+  const clientId = import.meta.env?.VITE_GOOGLE_CLIENT_ID || '';
+  const hasValidGoogleClient = Boolean(clientId && !clientId.includes('sampleclientid'));
+
+  // Initialize Google Identity Services (GIS) only when a real Google OAuth Client ID is configured
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || activeTab !== 'google' || !hasValidGoogleClient) return;
 
     if (window.google?.accounts?.id) {
       try {
-        const clientId = import.meta.env.VITE_GOOGLE_CLIENT_ID || '1048604719582-sampleclientid.apps.googleusercontent.com';
         window.google.accounts.id.initialize({
           client_id: clientId,
-          callback: (response) => {
-            if (response.credential) {
-              const decoded = decodeJwtResponse(response.credential);
-              if (decoded && decoded.email) {
-                const userObj = {
-                  id: decoded.sub || 'google_' + Date.now(),
-                  name: decoded.name || decoded.email.split('@')[0],
-                  email: decoded.email,
-                  picture: decoded.picture || `https://api.dicebear.com/7.x/bottts/svg?seed=${decoded.email}`,
-                  authProvider: 'google',
-                  isAdmin: checkIsAdminEmail(decoded.email)
-                };
-                const saved = saveStoredGoogleUser(userObj);
-                onLoginSuccess(saved, saved.isAdmin);
-                onClose();
-              }
+          callback: async (response) => {
+            if (!response?.credential) return;
+            try {
+              const verified = await verifyGoogleCredentialWithServer(response.credential);
+              const saved = saveStoredGoogleUser({
+                ...verified.user,
+                verifiedByServer: Boolean(verified.isAdmin),
+              });
+              onLoginSuccess(saved, Boolean(verified.isAdmin));
+              onClose();
+            } catch (err) {
+              setGoogleError(err.message || 'Google 인증 검증에 실패했습니다.');
             }
           }
         });
 
-        // Try rendering button if target exists
         const btnContainer = document.getElementById('gsi_button_target');
         if (btnContainer) {
+          btnContainer.innerHTML = '';
           window.google.accounts.id.renderButton(btnContainer, {
             theme: 'outline',
             size: 'large',
@@ -100,83 +94,80 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             logo_alignment: 'left'
           });
         }
-      } catch (e) {
-        // Fallback silently to custom/preset selection
+      } catch {
+        // Ignore GIS init error
       }
     }
-  }, [isOpen, activeTab]);
+  }, [isOpen, activeTab, hasValidGoogleClient, clientId, onLoginSuccess, onClose]);
 
   if (!isOpen) return null;
 
-  // Preset Google account click handler
+  // Demo Member account click handler (always non-admin)
   const handleSelectPreset = (account) => {
     const userObj = {
       id: account.id,
       name: account.name,
       email: account.email,
       picture: account.picture,
-      role: account.role,
-      authProvider: 'google',
-      isAdmin: account.isAdmin
+      role: 'Member',
+      authProvider: 'profile',
+      isAdmin: false
     };
     const saved = saveStoredGoogleUser(userObj);
-    onLoginSuccess(saved, saved.isAdmin);
+    onLoginSuccess(saved, false);
     onClose();
   };
 
-  // Custom Google account submission
-  const handleCustomGoogleSubmit = (e) => {
+  // Manual reporter profile submission (strictly Member only - NEVER grants Admin)
+  const handleCustomReporterSubmit = (e) => {
     e.preventDefault();
     if (!customEmail || !customEmail.includes('@')) {
-      setGoogleError('올바른 Google 이메일 주소를 입력해주세요.');
+      setGoogleError('올바른 이메일 주소를 입력해주세요.');
       return;
     }
     const derivedName = customName.trim() || customEmail.split('@')[0];
-    const isAdmin = checkIsAdminEmail(customEmail);
     const userObj = {
-      id: 'google_' + Date.now(),
+      id: 'member_' + Date.now(),
       name: derivedName,
       email: customEmail.trim(),
       picture: `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(customEmail)}`,
-      role: isAdmin ? 'Admin' : 'Member',
-      authProvider: 'google',
-      isAdmin: isAdmin
+      role: 'Member',
+      authProvider: 'profile',
+      isAdmin: false
     };
     const saved = saveStoredGoogleUser(userObj);
-    onLoginSuccess(saved, saved.isAdmin);
+    onLoginSuccess(saved, false);
     onClose();
   };
 
-  // Password submission handler
-  const handlePasswordSubmit = (e) => {
+  // Admin Password submission handler (verified on server)
+  const handlePasswordSubmit = async (e) => {
     e.preventDefault();
-    const correctPassword = getAdminPassword();
+    setIsSubmitting(true);
+    setPassError('');
+    const result = await loginAdminWithPassword(password);
+    setIsSubmitting(false);
 
-    if (password === correctPassword) {
-      const adminUser = {
-        id: 'admin_master',
-        name: '관리자 (Admin)',
-        email: 'admin@local',
-        picture: 'https://api.dicebear.com/7.x/bottts/svg?seed=admin-master',
-        role: 'Master Admin',
-        authProvider: 'password',
-        isAdmin: true
-      };
-      saveStoredGoogleUser(adminUser);
+    if (result.success) {
+      const adminUser = saveStoredGoogleUser({
+        ...result.user,
+        isAdmin: true,
+        verifiedByServer: true,
+      });
       onLoginSuccess(adminUser, true);
       setPassword('');
       setPassError('');
       onClose();
     } else {
-      setPassError('비밀번호가 올바르지 않습니다. 다시 확인해주세요.');
+      setPassError(result.message || '비밀번호가 올바르지 않습니다. 다시 확인해주세요.');
     }
   };
 
   return (
     <div className="modal-overlay" {...backdropProps}>
-      <div 
-        className="modal-container" 
-        onClick={e => e.stopPropagation()} 
+      <div
+        className="modal-container"
+        onClick={e => e.stopPropagation()}
         style={{ maxWidth: 480 }}
         role="dialog"
         aria-modal="true"
@@ -199,7 +190,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 도토리 플로우 로그인
               </h2>
               <span style={{ fontSize: '0.78rem', color: 'var(--text-sub)' }}>
-                Google 소셜 로그인 및 관리자 인증
+                보고자 계정 연결 및 관리자 보안 인증
               </span>
             </div>
           </div>
@@ -236,9 +227,9 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             }}
           >
             <GoogleIcon size={16} />
-            Google 계정 로그인
+            일반 / Google 로그인
           </button>
-          
+
           <button
             type="button"
             onClick={() => setActiveTab('password')}
@@ -265,17 +256,39 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
         <div className="modal-body" style={{ padding: '20px' }}>
           {activeTab === 'google' ? (
             <div>
-              <p style={{ fontSize: '0.85rem', color: 'var(--text-sub)', marginBottom: 16, lineHeight: 1.5 }}>
-                Google 계정으로 로그인하면 버그 리포트 작성 시 보고자 정보가 자동 연동되며, 관리자 이메일 로그인 시 관리자 권한이 즉시 부여됩니다.
+              <p style={{ fontSize: '0.85rem', color: 'var(--text-sub)', marginBottom: 14, lineHeight: 1.5 }}>
+                버그 리포트 작성 시 보고자 정보를 표시하기 위한 로그인입니다. 관리자는{' '}
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('password')}
+                  style={{ background: 'none', border: 'none', color: '#0052cc', fontWeight: 700, cursor: 'pointer', padding: 0, textDecoration: 'underline' }}
+                >
+                  관리자 암호 인증
+                </button>
+                {hasValidGoogleClient ? ' 또는 Google OAuth 인증' : ''}을 이용해 주세요.
               </p>
 
-              {/* GIS Container if rendered */}
-              <div id="gsi_button_target" style={{ marginBottom: 12 }}></div>
+              {/* Verified GIS Container */}
+              {hasValidGoogleClient ? (
+                <div id="gsi_button_target" style={{ marginBottom: 12 }}></div>
+              ) : (
+                <div style={{
+                  marginBottom: 14,
+                  padding: '9px 12px',
+                  borderRadius: 6,
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #e2e8f0',
+                  fontSize: '0.78rem',
+                  color: '#475569'
+                }}>
+                  Google OAuth(Client ID)가 미설정 상태이므로, 이메일 입력만으로 관리자 권한은 부여되지 않습니다.
+                </div>
+              )}
 
-              {/* Quick Select Preset Accounts */}
+              {/* Quick Select Demo Account (Member only) */}
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-sub)', marginBottom: 8 }}>
-                  원클릭 Google 계정 로그인
+                  원클릭 일반 사용자 로그인
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {PRESET_GOOGLE_ACCOUNTS.map(account => (
@@ -305,21 +318,21 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                       }}
                     >
                       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                        <img 
-                          src={account.picture} 
+                        <img
+                          src={account.picture}
                           alt={account.name}
-                          style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover' }} 
+                          style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover' }}
                         />
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                             <strong style={{ fontSize: '0.88rem', color: 'var(--text-main)' }}>{account.name}</strong>
-                            <span style={{ 
-                              fontSize: '0.68rem', 
-                              backgroundColor: '#e3fcef', 
-                              color: '#00875a', 
-                              padding: '1px 6px', 
+                            <span style={{
+                              fontSize: '0.68rem',
+                              backgroundColor: '#e0f2fe',
+                              color: '#0369a1',
+                              padding: '1px 6px',
                               borderRadius: 4,
-                              fontWeight: 700 
+                              fontWeight: 700
                             }}>
                               {account.role}
                             </span>
@@ -333,7 +346,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 </div>
               </div>
 
-              {/* Custom Google Account Input Toggle */}
+              {/* Manual Reporter Input Toggle (Member only) */}
               {!showCustomInput ? (
                 <button
                   type="button"
@@ -350,12 +363,15 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                     fontWeight: 600
                   }}
                 >
-                  + 다른 Google 계정으로 로그인하기
+                  + 보고자 이메일 직접 입력 (일반 사용자 전용)
                 </button>
               ) : (
-                <form onSubmit={handleCustomGoogleSubmit} style={{ marginTop: 12, padding: '12px', backgroundColor: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
-                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-main)', marginBottom: 8 }}>
-                    Google 계정 정보 입력
+                <form onSubmit={handleCustomReporterSubmit} style={{ marginTop: 12, padding: '12px', backgroundColor: '#f8fafc', borderRadius: 8, border: '1px solid #e2e8f0' }}>
+                  <div style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-main)', marginBottom: 4 }}>
+                    보고자 정보 입력 (일반 사용자 전용)
+                  </div>
+                  <div style={{ fontSize: '0.74rem', color: '#64748b', marginBottom: 8 }}>
+                    이메일 입력만으로는 관리자 권한이 부여되지 않습니다.
                   </div>
                   {googleError && (
                     <div style={{ fontSize: '0.78rem', color: '#de350b', marginBottom: 8, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -364,10 +380,10 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                     </div>
                   )}
                   <div style={{ marginBottom: 8 }}>
-                    <input 
+                    <input
                       type="email"
                       className="form-input"
-                      placeholder="Google 이메일 (예: user@gmail.com)"
+                      placeholder="이메일 주소 (예: user@gmail.com)"
                       value={customEmail}
                       onChange={e => { setCustomEmail(e.target.value); setGoogleError(''); }}
                       required
@@ -375,7 +391,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                     />
                   </div>
                   <div style={{ marginBottom: 10 }}>
-                    <input 
+                    <input
                       type="text"
                       className="form-input"
                       placeholder="표시 이름 (선택: 미입력 시 이메일 앞부분 사용)"
@@ -386,12 +402,11 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                   </div>
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="submit" className="btn-primary" style={{ flex: 1, padding: '7px 12px', fontSize: '0.82rem' }}>
-                      <GoogleIcon size={14} />
-                      Google 계정으로 로그인
+                      일반 사용자로 연결
                     </button>
-                    <button 
-                      type="button" 
-                      className="btn-secondary" 
+                    <button
+                      type="button"
+                      className="btn-secondary"
                       onClick={() => setShowCustomInput(false)}
                       style={{ padding: '7px 12px', fontSize: '0.82rem' }}
                     >
@@ -414,27 +429,14 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 gap: 6
               }}>
                 <Shield size={14} color="#0052cc" style={{ flexShrink: 0 }} />
-                <span>도토리툴즈는 사용자의 비밀번호나 개인정보를 일체 수집하거나 서버에 저장하지 않습니다 (Zero Data Collection).</span>
+                <span>도토리툴즈는 사용자의 비밀번호나 개인정보를 일체 수집하거나 저장하지 않습니다 (Zero Data Collection).</span>
               </div>
             </div>
           ) : (
             <form onSubmit={handlePasswordSubmit}>
               <p style={{ fontSize: '0.88rem', color: 'var(--text-sub)', marginBottom: 16, lineHeight: 1.5 }}>
-                필수 필드(Mandatory) 설정 및 시스템 구성을 위해 <strong>관리자 비밀번호</strong>를 입력해주세요.
+                필수 필드(Mandatory) 설정 및 이슈 관리 콘솔 접근을 위해 <strong>관리자 비밀번호</strong>를 입력해주세요.
               </p>
-
-              <div style={{
-                backgroundColor: '#deebff',
-                border: '1px solid #b3d4ff',
-                borderRadius: 6,
-                padding: '10px 14px',
-                fontSize: '0.8rem',
-                color: '#0747a6',
-                marginBottom: 16
-              }}>
-                💡 <strong>초기 기본 비밀번호:</strong> <code>admin1234</code><br />
-                (관리자 로그인 후 비밀번호를 직접 변경하실 수 있습니다.)
-              </div>
 
               <div className="form-group">
                 <label className="form-label" htmlFor="admin-pass-input">
@@ -468,9 +470,9 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
                 <button type="button" className="btn-secondary" onClick={onClose}>
                   취소
                 </button>
-                <button type="submit" className="btn-primary">
+                <button type="submit" className="btn-primary" disabled={isSubmitting}>
                   <ShieldCheck size={16} />
-                  인증 및 관리자 모드 진입
+                  {isSubmitting ? '인증 중...' : '인증 및 관리자 모드 진입'}
                 </button>
               </div>
             </form>

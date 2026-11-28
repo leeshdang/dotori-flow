@@ -309,9 +309,9 @@ export default function AdminFieldSettings({
   };
 
   // 관리자 비밀번호 변경 핸들러
-  const handleChangePassword = (e) => {
+  const handleChangePassword = async (e) => {
     e.preventDefault();
-    const result = updateAdminPassword(newPassword);
+    const result = await updateAdminPassword(newPassword);
     if (result.success) {
       showToast(result.message);
       setNewPassword('');

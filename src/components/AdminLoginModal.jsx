@@ -16,25 +16,28 @@
 
 import React, { useState } from 'react';
 import { Lock, X, KeyRound, AlertCircle, ShieldCheck } from 'lucide-react';
-import { getAdminPassword } from '../utils/security';
+import { loginAdminWithPassword } from '../utils/security';
 
 export default function AdminLoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    const correctPassword = getAdminPassword();
+    setIsSubmitting(true);
+    const result = await loginAdminWithPassword(password);
+    setIsSubmitting(false);
 
-    if (password === correctPassword) {
+    if (result.success) {
       onLoginSuccess();
       setPassword('');
       setErrorMsg('');
       onClose();
     } else {
-      setErrorMsg('비밀번호가 올바르지 않습니다. 다시 확인해주세요.');
+      setErrorMsg(result.message || '비밀번호가 올바르지 않습니다. 다시 확인해주세요.');
     }
   };
 
@@ -60,19 +63,6 @@ export default function AdminLoginModal({ isOpen, onClose, onLoginSuccess }) {
             <p style={{ fontSize: '0.88rem', color: 'var(--text-sub)', marginBottom: 16, lineHeight: 1.5 }}>
               필수 필드(Mandatory) 지정 및 커스텀 필드 제어는 <strong>관리자 권한</strong>이 필요합니다. 관리자 비밀번호를 입력해주세요.
             </p>
-
-            <div style={{
-              backgroundColor: '#deebff',
-              border: '1px solid #b3d4ff',
-              borderRadius: 6,
-              padding: '10px 14px',
-              fontSize: '0.8rem',
-              color: '#0747a6',
-              marginBottom: 16
-            }}>
-              💡 <strong>초기 기본 비밀번호:</strong> <code>admin1234</code><br />
-              (관리자 로그인 후 비밀번호를 직접 변경하실 수 있습니다.)
-            </div>
 
             <div className="form-group">
               <label className="form-label" htmlFor="admin-pass-input">
@@ -108,9 +98,9 @@ export default function AdminLoginModal({ isOpen, onClose, onLoginSuccess }) {
             <button type="button" className="btn-secondary" onClick={onClose}>
               취소
             </button>
-            <button type="submit" className="btn-primary">
+            <button type="submit" className="btn-primary" disabled={isSubmitting}>
               <ShieldCheck size={16} />
-              인증 및 관리자 모드 진입
+              {isSubmitting ? '인증 중...' : '인증 및 관리자 모드 진입'}
             </button>
           </div>
         </form>

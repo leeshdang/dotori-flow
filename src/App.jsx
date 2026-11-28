@@ -76,12 +76,13 @@ export default function App() {
   // Google 로그인 사용자 상태
   const [currentUser, setCurrentUser] = useState(() => getStoredGoogleUser());
 
-  // 관리자 인증 상태 (세션 기반 및 Google 관리자 계정 연동)
+  // 관리자 인증 상태 (서버 HttpOnly 세션 쿠키로 검증, 로컬 DEV 폴백만 허용)
   const [isAdmin, setIsAdmin] = useState(() => {
     try {
-      const storedUser = getStoredGoogleUser();
-      if (storedUser && storedUser.isAdmin) return true;
-      return sessionStorage.getItem(STORAGE_KEY_ADMIN_SESSION) === 'true';
+      if (import.meta.env?.DEV) {
+        return sessionStorage.getItem(STORAGE_KEY_ADMIN_SESSION) === 'true';
+      }
+      return false;
     } catch {
       return false;
     }
@@ -179,10 +180,25 @@ export default function App() {
 
     const loadSharedData = async () => {
       try {
-        const [fieldsRes, issuesRes] = await Promise.all([
+        const [fieldsRes, issuesRes, authRes] = await Promise.all([
           fetch('/api/fields', { cache: 'no-store' }),
           fetch('/api/issues', { cache: 'no-store' }),
+          fetch('/api/auth', { cache: 'no-store' }),
         ]);
+
+        if (authRes.ok) {
+          const authJson = await authRes.json();
+          if (!cancelled) {
+            const verifiedAdmin = Boolean(authJson?.isAdmin);
+            setIsAdmin(verifiedAdmin);
+            if (verifiedAdmin && authJson.adminUser) {
+              setCurrentUser((prev) => prev || authJson.adminUser);
+            } else if (!verifiedAdmin) {
+              sessionStorage.removeItem(STORAGE_KEY_ADMIN_SESSION);
+            }
+          }
+        }
+
         if (!fieldsRes.ok || !issuesRes.ok) return;
 
         const [fieldsJson, issuesJson] = await Promise.all([
@@ -281,6 +297,11 @@ export default function App() {
     setCurrentUser(null);
     removeStoredGoogleUser();
     sessionStorage.removeItem(STORAGE_KEY_ADMIN_SESSION);
+    fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    }).catch(() => {});
     showNotification('로그아웃되었습니다.');
     if (currentTab === 'admin') {
       navigateToTab('board', true);

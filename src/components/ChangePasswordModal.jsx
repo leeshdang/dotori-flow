@@ -27,7 +27,7 @@ export default function ChangePasswordModal({ isOpen, onClose, onSuccess }) {
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
     if (newPassword.length < 4) {
       setErrorMsg('비밀번호는 최소 4자리 이상이어야 합니다.');
@@ -38,7 +38,7 @@ export default function ChangePasswordModal({ isOpen, onClose, onSuccess }) {
       return;
     }
 
-    const result = updateAdminPassword(newPassword);
+    const result = await updateAdminPassword(newPassword);
     if (result.success) {
       onSuccess(result.message);
       setNewPassword('');
