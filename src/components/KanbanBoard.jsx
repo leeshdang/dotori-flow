@@ -16,6 +16,14 @@
 
 import React, { useState } from 'react';
 import { formatAttachmentSummary } from '../utils/attachments';
+
+function formatCreatedDateTime(isoString) {
+  if (!isoString) return '';
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 import { 
   Bug, 
   Bookmark, 
@@ -85,7 +93,22 @@ export default function KanbanBoard({
       onClick={() => onSelectIssue(issue)}
     >
       <div className="card-top">
-        <span className="card-key">{issue.id}</span>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0 }}>
+          <span className="card-key">{issue.id}</span>
+          {issue.createdAt && (
+            <span
+              style={{
+                fontSize: '0.7rem',
+                color: 'var(--text-muted)',
+                fontFamily: 'monospace',
+                whiteSpace: 'nowrap',
+              }}
+              title={`생성 일시: ${new Date(issue.createdAt).toLocaleString('ko-KR')}`}
+            >
+              {formatCreatedDateTime(issue.createdAt)}
+            </span>
+          )}
+        </div>
         
         <div className="card-badges-left">
           <span className="type-badge" title={`유형: ${issue.issueType}`}>
